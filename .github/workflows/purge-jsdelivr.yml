@@ -1,0 +1,23 @@
+# Limpia la caché de jsDelivr cada vez que se suben cambios al motor (nmme.min.css / nmme.min.js / img).
+# Ubicación en el repo: .github/workflows/purge-jsdelivr.yml
+name: Purge jsDelivr
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  purge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Purgar archivos en jsDelivr
+        run: |
+          REPO="${{ github.repository }}"
+          for f in nmme.min.css nmme.min.js; do
+            for v in "@main" ""; do
+              url="https://purge.jsdelivr.net/gh/${REPO}${v}/${f}"
+              echo "Purgando $url"
+              curl -fsS --retry 3 "$url" > /dev/null && echo "  OK" || echo "  Falló (se reintentará en el próximo push)"
+            done
+          done
