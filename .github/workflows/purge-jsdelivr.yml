@@ -1,4 +1,6 @@
-# Limpia la caché de jsDelivr cada vez que se suben cambios al motor (nmme.min.css / nmme.min.js / img).
+# Limpia la caché de jsDelivr de TODO el repositorio.
+# - En cada push a main: purga solo los archivos que cambiaron en ese push (JS, CSS, imágenes, PDFs, etc.).
+# - Ejecución manual (Actions > Purge jsDelivr > Run workflow): purga todos los archivos del repo.
 # Ubicación en el repo: .github/workflows/purge-jsdelivr.yml
 name: Purge jsDelivr
 
@@ -11,13 +13,43 @@ jobs:
   purge:
     runs-on: ubuntu-latest
     steps:
-      - name: Purgar archivos en jsDelivr
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Elegir archivos a purgar
+        id: files
+        env:
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
+          EVENT: ${{ github.event_name }}
         run: |
-          REPO="${{ github.repository }}"
-          for f in nmme.min.css nmme.min.js; do
-            for v in "@main" ""; do
-              url="https://purge.jsdelivr.net/gh/${REPO}${v}/${f}"
-              echo "Purgando $url"
-              curl -fsS --retry 3 "$url" > /dev/null && echo "  OK" || echo "  Falló (se reintentará en el próximo push)"
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -qE '^0+$' && git cat-file -e "$BEFORE" 2>/dev/null; then
+            git diff --name-only --diff-filter=AMR "$BEFORE" "$AFTER" > files.txt
+          else
+            git ls-files > files.txt
+          fi
+          # Excluir archivos internos que no se sirven a la web
+          grep -vE '^(\.github/|README\.md$)|(^|/)\.(gitkeep|keep)$' files.txt > list.txt || true
+          echo "Archivos a purgar: $(wc -l < list.txt)"
+          cat list.txt
+
+      - name: Purgar en jsDelivr
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          ok=0; ko=0
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            enc=$(python3 -c 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$f")
+            for v in "@main" "" "@latest"; do
+              url="https://purge.jsdelivr.net/gh/${REPO}${v}/${enc}"
+              if curl -fsS --retry 3 --retry-delay 2 "$url" > /dev/null; then
+                ok=$((ok+1))
+              else
+                ko=$((ko+1)); echo "Falló: $url"
+              fi
             done
-          done
+          done < list.txt
+          echo "Purgas OK: $ok | Fallidas: $ko"
